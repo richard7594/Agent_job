@@ -1,0 +1,4 @@
+crewai[google-genai]==1.14.7
+crewai-tools==1.14.7
+python-dotenv
+boto3
