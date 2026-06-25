@@ -75,22 +75,41 @@ else:
     print("Aucune clé en ligne trouvée -> repli sur Ollama (llama3.1).")
     mon_llm = LLM(model="ollama/llama3.1", base_url="http://localhost:11434")
 
-# 2. Les outils du chercheur.
+# 2. Les outils.
 # - SerperDevTool : recherche web via l'API Google Serper (gère les opérateurs site:, etc.)
 # - ScrapeWebsiteTool : extrait le contenu texte d'une page web
+# Le sourceur a les deux ; le chercheur n'a QUE la recherche (le scraping épuisait
+# son budget d'itérations, et les snippets Serper suffisent pour la localisation).
 outils_recherche = [
     SerperDevTool(),
     ScrapeWebsiteTool(),
 ]
+outils_chercheur = [
+    SerperDevTool(),
+]
 
 # 3. On définit les agents
+sourceur = Agent(
+    role="Sourceur d'entreprises françaises",
+    goal="Recenser une liste d'au moins 20 entreprises qui recrutent en France, avec l'URL de leur page carrière ou de leur plateforme ATS.",
+    backstory=(
+        "Tu es un expert du marché de l'emploi tech français. Tu connais les entreprises "
+        "(ESN, éditeurs, scale-ups, grands groupes) qui recrutent en France et tu sais "
+        "retrouver leurs pages carrière officielles ou leurs espaces ATS."
+    ),
+    tools=outils_recherche,
+    llm=mon_llm,
+    max_iter=25,
+    verbose=True
+)
+
 chercheur = Agent(
     role="Chercheur Senior sur le Web",
     goal="Trouver les offres d'emploi les plus récentes et pertinentes sur le sujet demandé.",
     backstory="Tu es un expert de la recherche d'informations. Tu sais fouiller le web pour dénicher les offres fraîches et fiables.",
-    tools=outils_recherche,
+    tools=outils_chercheur,
     llm=mon_llm,
-    max_iter=10,  # Évite que l'agent boucle indéfiniment
+    max_iter=40,  # Marge large : 1 recherche par entreprise, sans scraping
     verbose=True
 )
 
@@ -107,46 +126,80 @@ redacteur = Agent(
 if len(sys.argv) > 1:
     sujet = " ".join(sys.argv[1:])
 else:
-    sujet = "Offres d'emploi en DevOps, DevSecOps ou Cloud AWS"
+    sujet = "Offres d'emploi en DevOps ou DevSecOps ou Cloud AWS ou SysOps, relative a aws"
+
+tache_sourcing = Task(
+    description=(
+        "Étape 1 : recense AU MOINS 20 entreprises distinctes qui recrutent EN FRANCE "
+        f"sur des profils liés à : {sujet}.\n\n"
+        "Pour chaque entreprise, fournis : le nom de l'entreprise et l'URL de sa page "
+        "carrière officielle OU de sa plateforme ATS (Greenhouse, Lever, Workday, "
+        "SmartRecruiters, Ashby, Teamtailor, Recruitee, etc.).\n\n"
+        "Vise des entreprises présentes en France (ESN, éditeurs de logiciels, scale-ups, "
+        "grands groupes, startups tech). Utilise des recherches ciblées, par exemple :\n"
+        '  - "carrières" OR "nous recrutons" entreprise tech France\n'
+        '  - site:jobs.lever.co France\n'
+        '  - site:boards.greenhouse.io France\n'
+        '  - site:smartrecruiters.com France\n\n'
+        "RÈGLE : pas de joboards/agrégateurs (Indeed, LinkedIn, Glassdoor, Welcome to the "
+        "Jungle, HelloWork...). Uniquement des pages d'entreprises ou des ATS.\n"
+        "Effectue UNE recherche à la fois et arrête-toi dès que tu as au moins 20 entreprises."
+    ),
+    expected_output=(
+        "Une liste numérotée d'au moins 20 entreprises recrutant en France, chacune avec "
+        "son nom et l'URL de sa page carrière ou de son ATS."
+    ),
+    guardrail=(" Rejette le résultat si : (1) une offre provient des entreprise suivantes: Sopra Steria, devoteam"),
+    agent=sourceur,
+)
 
 tache_recherche = Task(
     description=(
-        f"Recherche sur internet des liens d'offres d'emploi récentes concernant : {sujet}.\n\n"
-        "RÈGLE ABSOLUE : ne propose AUCUNE offre provenant de joboards/agrégateurs "
-        "(Indeed, LinkedIn, Glassdoor, Welcome to the Jungle, HelloWork, Wellfound, "
-        "Freelance-Informatique, etc.). Ces résultats seront rejetés.\n\n"
-        "Cible UNIQUEMENT les pages carrière des entreprises et les plateformes ATS "
-        "(Greenhouse, Lever, Workday, SmartRecruiters, Ashby, Teamtailor).\n\n"
-        "IMPORTANT : effectue UNE SEULE recherche à la fois (un seul appel d'outil par étape), "
-        "puis analyse le résultat avant la recherche suivante. Ne groupe jamais plusieurs "
-        "requêtes dans un même appel.\n\n"
-        "Exemples de requêtes utiles (à essayer une par une) :\n"
-        '  - site:boards.greenhouse.io "DevOps"\n'
-        '  - site:jobs.lever.co "DevSecOps"\n'
-        '  - intitle:DevOps "carrieres" -site:indeed.fr -site:linkedin.com\n\n'
-        "Pour chaque offre retenue, note : le poste, l'entreprise, le lieu, la date et le lien direct."
+        "Étape 2 : à partir de la liste d'entreprises fournie par le sourceur, trouve des "
+        f"offres d'emploi RÉELLES et UNIQUES, basées EN FRANCE, concernant : {sujet}.\n\n"
+        "Contraintes :\n"
+        "  - Offres localisées en France UNIQUEMENT (Paris, Lyon, Toulouse, Lille, Nantes, "
+        "Bordeaux, remote France, etc.). Écarte les offres hors France.\n"
+        "  - Chaque offre doit être UNIQUE : pas de doublon (même poste + même entreprise).\n"
+        "  - Source = page carrière de l'entreprise ou ATS. AUCUN joboard/agrégateur.\n\n"
+        "MÉTHODE STRICTE (pour ne pas épuiser ton budget) :\n"
+        "  - Fais UNE seule recherche par entreprise (un appel d'outil à la fois), du type "
+        "'<entreprise> DevOps Cloud AWS France site:<son_ats>'.\n"
+        "  - Tu n'as PAS d'outil de scraping : appuie-toi uniquement sur le titre et l'extrait "
+        "(snippet) renvoyés par la recherche. La ville y figure souvent (ex. 'Paris', 'Lyon', "
+        "'Île-de-France'). Si la localisation France n'est pas visible dans le snippet, écarte "
+        "l'offre par prudence.\n"
+        "  - Ne refais pas plusieurs recherches sur la même entreprise.\n\n"
+        "Dès que tu as réuni environ 12 offres uniques en France, ARRÊTE-TOI immédiatement et "
+        "rédige ta réponse finale en TEXTE (liste des offres). Ne lance plus aucun outil après ça.\n\n"
+        "Pour chaque offre, note : le poste, l'entreprise, le lieu (ville en France), la date "
+        "si dispo (sinon 'Non spécifié') et le lien direct."
     ),
     expected_output=(
-        "Un compte-rendu brut des offres trouvées (uniquement pages carrière d'entreprises "
-        "ou ATS), avec pour chacune : poste, entreprise, lieu, date et lien direct."
+        "Un compte-rendu brut d'offres UNIQUES basées en France (pages carrière ou ATS), "
+        "avec pour chacune : poste, entreprise, lieu (France), date et lien direct."
     ),
     agent=chercheur,
+    context=[tache_sourcing],  # Le chercheur part de la liste d'entreprises
     guardrail=(
-        "Rejette le résultat s'il contient la moindre offre provenant d'un joboard ou "
-        "agrégateur (Indeed, LinkedIn, Glassdoor, Welcome to the Jungle, HelloWork, "
-        "Wellfound, Freelance-Informatique, Monster, etc.). "
-        "N'accepte que des offres hébergées sur le site carrière d'une entreprise ou "
-        "sur une plateforme ATS (Greenhouse, Lever, Workday, SmartRecruiters, Ashby, Teamtailor)."
+        "Rejette le résultat si : (1) une offre provient d'un joboard/agrégateur "
+        "(Indeed, LinkedIn, Glassdoor, Welcome to the Jungle, HelloWork, Wellfound, etc.), "
+        "OU (2) une offre n'est pas localisée en France, OU (3) il y a des doublons "
+        "(même poste et même entreprise). "
+        "N'accepte que des offres uniques, en France, hébergées sur un site carrière "
+        "d'entreprise ou un ATS (Greenhouse, Lever, Workday, SmartRecruiters, Ashby, Teamtailor)."
     )
 )
 
 tache_redaction = Task(
     description=(
-        "En te basant sur le rapport du chercheur, présente les offres dans un tableau Markdown "
-        "clair et structuré, en français."
+        "En te basant sur le rapport du chercheur, présente les offres UNIQUES basées en "
+        "France dans un tableau Markdown clair et structuré, en français. "
+        "Supprime tout doublon éventuel (même poste + même entreprise)."
     ),
     expected_output=(
-        "Un tableau Markdown avec les colonnes : Poste | Entreprise | Lieu | Date | Lien. "
+        "Un tableau Markdown avec les colonnes : Poste | Entreprise | Lieu (France) | Date | Lien. "
+        "Uniquement des offres uniques localisées en France. "
         "Suivi d'une courte synthèse des tendances observées."
     ),
     agent=redacteur,
@@ -156,9 +209,9 @@ tache_redaction = Task(
 
 # 5. On lance l'équipage !
 mon_equipage = Crew(
-    agents=[chercheur, redacteur],
-    tasks=[tache_recherche, tache_redaction],
-    process=Process.sequential  # Le chercheur travaille d'abord, le rédacteur ensuite
+    agents=[sourceur, chercheur, redacteur],
+    tasks=[tache_sourcing, tache_recherche, tache_redaction],
+    process=Process.sequential  # sourceur -> chercheur -> rédacteur
 )
 
 print("### Lancement du travail des agents... ###")
