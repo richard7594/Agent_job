@@ -295,18 +295,6 @@ redacteur = Agent(
     verbose=True
 )
 
-filtreur = Agent(
-    role="Analyste de niveau d'expérience",
-    goal="Ne conserver que les offres de niveau intermediaire parmi celles trouvées.",
-    backstory=(
-        "Tu es un expert RH spécialisé dans la lecture d'intitulés et de descriptions de postes. "
-        "Tu sais reconnaître au premier coup d'œil le niveau d'expérience attendu d'une offre "
-        "(junior, confirmé, senior, lead) à partir du titre et des indices disponibles."
-    ),
-    llm=mon_llm,
-    verbose=True
-)
-
 # 4. On définit les tâches à accomplir
 # Le sujet peut être passé en argument de ligne de commande, sinon valeur par défaut.
 if len(sys.argv) > 1:
@@ -390,26 +378,6 @@ tache_recherche = Task(
     )
 )
 
-tache_filtre = Task(
-    description=(
-        "Étape 3 : à partir de la liste d'offres fournie par le chercheur, NE CONSERVE QUE "
-        "les offres de niveau intermediaire.\n\n"
-        "Considère comme intermediaire une offre dont le titre ou les indices contiennent l'une de ces mentions: 'junior', "
-        "'débutant', 'entry level', 'graduate', 'jeune diplômé', 'alternance', 'stage', etc.. "
-        "'apprenti', 'confirmé' ou une expérience demandée de 0 à 5 ans.\n"
-        "EXCLUS toute offre clairement non intermediaire : 'senior', 'lead', 'principal', 'staff', "
-        "'expert', 'manager'.\n"
-        "Conserve pour chaque offre retenue toutes ses informations : poste, entreprise, lieu, "
-        "date, lien."
-    ),
-    expected_output=(
-        "La liste des seules offres  intermediaire, chacune avec : poste, entreprise, "
-        "lieu (France), date et lien direct."
-    ),
-    agent=filtreur,
-    context=[tache_recherche],  # Le filtreur part des offres trouvées
-)
-
 tache_redaction = Task(
     description=(
         "En te basant sur la liste filtrée, présente les offres "
@@ -427,18 +395,73 @@ tache_redaction = Task(
         "Suivi d'une courte synthèse des tendances observées."
     ),
     agent=redacteur,
-    context=[tache_filtre],      # Le rédacteur reçoit la liste filtrée 
-    output_file="resultat.md"    # Le résultat final est sauvegardé sur disque
+    context=[tache_recherche],   # Le rédacteur reçoit directement les offres du chercheur
 )
 
 # 5. On lance l'équipage !
 mon_equipage = Crew(
-    agents=[sourceur, chercheur, filtreur, redacteur],
-    tasks=[tache_sourcing, tache_recherche, tache_filtre, tache_redaction],
-    process=Process.sequential  # sourceur -> chercheur -> filtreur -> rédacteur
+    agents=[sourceur, chercheur, redacteur],
+    tasks=[tache_sourcing, tache_recherche, tache_redaction],
+    process=Process.sequential  # sourceur -> chercheur -> rédacteur
 )
 
 print("### Lancement du travail des agents... ###")
+
+CHEMIN_RESULTAT = "resultat.md"
+
+
+def _extraire_urls(texte):
+    """Toutes les URLs présentes dans un texte (sert à repérer les offres déjà connues)."""
+    import re
+    return set(re.findall(r"https?://[^\s\)\|]+", texte))
+
+
+def enregistrer_nouvelles_offres(resultat_md, chemin=CHEMIN_RESULTAT):
+    """Ajoute (sans écraser) au fichier les offres qui n'y figurent pas déjà.
+    Déduplication par URL d'offre. Ajoute une colonne 'Postulé ?' avec une case [ ]."""
+    import os
+    import re
+    import datetime
+
+    existant = ""
+    if os.path.exists(chemin):
+        with open(chemin, encoding="utf-8") as f:
+            existant = f.read()
+    urls_connues = _extraire_urls(existant)
+
+    nouvelles_lignes = []
+    for ligne in str(resultat_md).splitlines():
+        l = ligne.strip()
+        # On ne garde que les lignes de tableau qui contiennent un lien d'offre.
+        if not l.startswith("|") or "http" not in l:
+            continue
+        urls = re.findall(r"https?://[^\s\)\|]+", l)
+        if not urls or any(u in urls_connues for u in urls):
+            continue
+        urls_connues.update(urls)  # évite les doublons à l'intérieur du même run
+        # On préfixe une colonne case à cocher "Postulé ?" -> [ ]
+        nouvelles_lignes.append("| [ ] " + l[1:])
+
+    if not nouvelles_lignes:
+        print("Aucune nouvelle offre : toutes celles trouvées sont déjà dans resultat.md.")
+        return 0
+
+    horodatage = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    entete = (
+        "| Postulé ? | Poste | Entreprise | Lieu | Date | Lien |\n"
+        "|-----------|-------|------------|------|------|------|\n"
+    )
+    bloc = f"\n## Offres ajoutées le {horodatage}\n\n{entete}" + "\n".join(nouvelles_lignes) + "\n"
+
+    mode = "a" if existant else "w"
+    with open(chemin, mode, encoding="utf-8") as f:
+        if not existant:
+            f.write("# Offres d'emploi collectées\n")
+            f.write("_Coche la case 'Postulé ?' (`[x]`) quand tu as candidaté._\n")
+        f.write(bloc)
+
+    print(f"{len(nouvelles_lignes)} nouvelle(s) offre(s) ajoutée(s) à {chemin}.")
+    return len(nouvelles_lignes)
 
 
 def lancer_avec_retries(equipage, tentatives=4, attente=15):
@@ -480,5 +503,8 @@ except Exception as erreur:
     )
     sys.exit(1)
 
-print("\n### RÉSULTAT FINAL (également enregistré dans resultat.md) ###\n")
+print("\n### RÉSULTAT FINAL ###\n")
 print(resultat)
+
+# Ajout incrémental + déduplication + case à cocher dans resultat.md
+enregistrer_nouvelles_offres(resultat)
