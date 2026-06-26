@@ -265,7 +265,7 @@ outils_offres = [
 # 3. On définit les agents
 sourceur = Agent(
     role="Sourceur d'entreprises françaises",
-    goal="Recenser une liste d'au moins 100 entreprises qui recrutent en France, avec l'URL de leur page carrière ou de leur plateforme ATS.",
+    goal="Recenser une liste d'au moins 200 entreprises qui recrutent en France, avec l'URL de leur page carrière ou de leur plateforme ATS.",
     backstory=(
         "Tu es un expert du marché de l'emploi tech français. Tu connais les entreprises "
         "(ESN, éditeurs, scale-ups, grands groupes) qui recrutent en France et tu sais "
@@ -304,7 +304,7 @@ else:
 
 tache_sourcing = Task(
     description=(
-        "Étape 1 : recense AU MOINS 100 entreprises distinctes qui recrutent EN FRANCE "
+        "Étape 1 : recense AU MOINS 200 entreprises distinctes qui recrutent EN FRANCE "
         f"sur des profils liés à : {sujet}.\n\n"
         "Pour chaque entreprise, fournis : le nom de l'entreprise et l'URL de sa page "
         "carrière officielle OU de sa plateforme ATS (Greenhouse, Lever, Workday, "
@@ -328,7 +328,7 @@ tache_sourcing = Task(
         "finale en TEXTE (liste numérotée). Ne lance plus aucun outil ensuite."
     ),
     expected_output=(
-        "Une liste numérotée d'au moins 80 entreprises recrutant en France, chacune avec "
+        "Une liste numérotée d'au moins 150 entreprises recrutant en France, chacune avec "
         "son nom et l'URL de sa page carrière ou de son ATS."
     ),
     guardrail=(" Rejette le résultat si : (1) une offre provient des entreprise suivantes: wavestone, Sopra Steria, devoteam"),
@@ -355,7 +355,7 @@ tache_recherche = Task(
         "'<entreprise> DevOps Cloud France site:<son_domaine>'.\n"
         "  - À partir des résultats, ne garde que les offres dont la localisation est en France.\n"
         "  - Ne traite pas deux fois la même entreprise.\n\n"
-        "Dès que tu as réuni environ 80 offres uniques en France (ou moins si tu épuises la "
+        "Dès que tu as réuni environ 150 offres uniques en France (ou moins si tu épuises la "
         "liste), ARRÊTE-TOI et rédige ta réponse finale en TEXTE (liste des offres). Ne lance "
         "plus aucun outil après ça.\n\n"
         "Pour chaque offre, note : le poste, l'entreprise, le lieu (ville/région en France), "

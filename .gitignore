@@ -1,9 +1,6 @@
 # Secrets / variables d'environnement
 .env
 
-# Résultats générés
-resultat.md
-
 # Python
 __pycache__/
 *.pyc
